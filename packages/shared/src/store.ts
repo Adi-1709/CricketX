@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   collection,
@@ -41,15 +42,31 @@ function findRepoRoot(): string {
   return process.cwd();
 }
 
+let memoryDb: DatabaseSchema | null = null;
+
 export function getLocalDataDir(): string {
-  const dir = path.join(findRepoRoot(), '.cricketx-data');
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  return dir;
+  const preferred = path.join(findRepoRoot(), '.cricketx-data');
+  try {
+    if (!fs.existsSync(preferred)) fs.mkdirSync(preferred, { recursive: true });
+    return preferred;
+  } catch {
+    const tmp = path.join(os.tmpdir(), 'cricketx-data');
+    try {
+      if (!fs.existsSync(tmp)) fs.mkdirSync(tmp, { recursive: true });
+    } catch {
+      // ignore if even tmp is restricted
+    }
+    return tmp;
+  }
 }
 
 export function getLocalUploadsDir(): string {
   const dir = path.join(getLocalDataDir(), 'uploads');
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  try {
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  } catch {
+    // ignore on read-only FS
+  }
   return dir;
 }
 
@@ -58,23 +75,36 @@ function getLocalDbPath(): string {
 }
 
 function readLocalDb(): DatabaseSchema {
+  if (memoryDb) return memoryDb;
   const dbPath = getLocalDbPath();
-  if (!fs.existsSync(dbPath)) {
-    fs.writeFileSync(dbPath, JSON.stringify(DEFAULT_SEED, null, 2), 'utf-8');
-    return structuredClone(DEFAULT_SEED);
-  }
   try {
+    if (!fs.existsSync(dbPath)) {
+      const seed = structuredClone(DEFAULT_SEED);
+      memoryDb = seed;
+      try {
+        fs.writeFileSync(dbPath, JSON.stringify(seed, null, 2), 'utf-8');
+      } catch {
+        // read-only filesystem fallback uses memoryDb
+      }
+      return seed;
+    }
     const raw = fs.readFileSync(dbPath, 'utf-8');
-    return JSON.parse(raw) as DatabaseSchema;
+    memoryDb = JSON.parse(raw) as DatabaseSchema;
+    return memoryDb;
   } catch {
-    fs.writeFileSync(dbPath, JSON.stringify(DEFAULT_SEED, null, 2), 'utf-8');
-    return structuredClone(DEFAULT_SEED);
+    memoryDb = structuredClone(DEFAULT_SEED);
+    return memoryDb;
   }
 }
 
 function writeLocalDb(data: DatabaseSchema): void {
-  const dbPath = getLocalDbPath();
-  fs.writeFileSync(dbPath, JSON.stringify(data, null, 2), 'utf-8');
+  memoryDb = data;
+  try {
+    const dbPath = getLocalDbPath();
+    fs.writeFileSync(dbPath, JSON.stringify(data, null, 2), 'utf-8');
+  } catch {
+    // read-only filesystem fallback keeps data in memoryDb
+  }
 }
 
 async function ensureFirestoreSeeded(): Promise<void> {
