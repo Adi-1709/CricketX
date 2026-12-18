@@ -1,0 +1,12 @@
+node_modules/
+.next/
+out/
+dist/
+.env.local
+.env.*.local
+.cricketx-data/
+ADMIN_CREDENTIALS.txt
+apps/admin/
+*.log
+.DS_Store
+Thumbs.db
